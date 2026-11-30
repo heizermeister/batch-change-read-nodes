@@ -9,7 +9,7 @@ and premultiplied.
 Author        : misci
 Created       : 2026-11-20   (v1.01 first published to GitHub)
 Last updated  : 2026-11-30
-Version       : v1.05
+Version       : v1.06
 Nuke support  : 14.x (PySide2), 15.x / 16.x / 17.x (PySide6); tested on 17.1v2
 License       : MIT
 
@@ -37,6 +37,14 @@ v1.05  2026-11-30  OCIO setValue fix, verified headless against a real
        "enumeration index value cannot be converted to int" warnings.
        Internal keys, display labels and OCIO aliases all verified to
        resolve cleanly with no menu pollution.
+v1.06  2026-11-30  foldered colorspace picker: the flat colorspace combo in
+       the Input Transform section is now a QTreeWidget laid out like the
+       native Read node's colorspace menu. OCIO entries are grouped by the
+       path stored in each value's second tab field (Display, ACES, Input
+       per camera vendor, Utility); entries without a path (the OCIO roles)
+       sit under a top-level Roles folder. Verified against a real ACES 2.0
+       project in Nuke 17.1v2: all 62 values present, deep selection and
+       read-back verified end-to-end in a GUI session.
 
 Notes
 -----
@@ -49,8 +57,8 @@ Notes
 # ---------------------------------------------------------------------------
 # Version metadata - keep in sync with the docstring above
 # ---------------------------------------------------------------------------
-VERSION      = "1.05"
-VERSION_TAG  = "v1.05"
+VERSION      = "1.06"
+VERSION_TAG  = "v1.06"
 CREATED_DATE = "2026-11-20"
 LAST_UPDATED = "2026-11-30"
 NUKE_MIN     = "14.0"
@@ -128,6 +136,66 @@ def _settable_enum_value(value):
     if not isinstance(value, str):
         return value
     return value.split('\t')[0] if '\t' in value else value
+
+
+def _colorspace_folder_tree(labels, raws):
+    """
+    Build a nested folder tree from OCIO colorspace values, mirroring how
+    Nuke's native Read-node colorspace menu is laid out.
+
+    Each raw value's SECOND tab field is a path such as
+    'Colorspaces/Input/Sony/S-Log3 S-Gamut3'. The intermediate path segments
+    become folders (Display, ACES, Input, Utility, and vendor sub-folders like
+    Sony / ARRI / ITU); the last segment is the leaf. Values whose path is just
+    'Colorspaces/<Name>' sit directly under a 'Colorspaces' folder. Values with
+    no 'Colorspaces/...' path (the OCIO *roles*: 'scene_linear', 'data', ...)
+    are collected under a top-level 'Roles' folder.
+
+    Returns a dict: { folder_name: [child_names...] } where folder_name is the
+    path-joined folder (e.g. 'Input/Sony') and child_names are the leaf labels.
+    This pure structure is what a QTreeWidget (or any renderer) builds from.
+    """
+    tree = {}
+    for label, raw in zip(labels, raws):
+        fields = [f.strip() for f in str(raw).split('\t')]
+        path = fields[1] if len(fields) > 1 and fields[1] else ''
+        if path.lower().startswith('colorspaces/'):
+            segs = [s for s in path.split('/') if s]
+            if len(segs) <= 1:
+                folder = 'Colorspaces'
+            else:
+                folder = '/'.join(segs[:-1])
+                if not folder.startswith('Colorspaces'):
+                    folder = 'Colorspaces/' + folder
+        else:
+            folder = 'Roles'
+        tree.setdefault(folder, [])
+        if label not in tree[folder]:
+            tree[folder].append(label)
+    return tree
+
+
+def _nested_colorspace_folders(tree):
+    """
+    Convert the flat {folder_path: [leaf_labels]} mapping from
+    _colorspace_folder_tree() into a nested dict suitable for building a
+    QTreeWidget:
+        {'Input': {'Sony': {'__leaves__': ['S-Log3 S-Gamut3', ...]},
+                   '__leaves__': []},
+         'Roles': {'__leaves__': ['scene_linear', ...]}}
+    The '__leaves__' key holds the direct leaf labels for that folder;
+    sibling keys are sub-folders.
+    """
+    root = {}
+    for folder, leaves in tree.items():
+        node = root
+        for part in folder.split('/'):
+            node = node.setdefault(part, {})
+        node.setdefault('__leaves__', [])
+        for lab in leaves:
+            if lab not in node['__leaves__']:
+                node['__leaves__'].append(lab)
+    return root
 
 
 def _seq_regex(filename):
@@ -365,10 +433,24 @@ class BatchReadNodesDialog(QtWidgets.QDialog):
         input_tf_layout = QtWidgets.QHBoxLayout()
         labels, raws = get_colorspace_options(self.sample_node)
         self.cs_mapping = dict(zip(labels, raws))
-        ui_colorspace_list = ["-- keep value --"] + labels
 
-        self.colorspace_combo = QtWidgets.QComboBox()
-        self.colorspace_combo.addItems(ui_colorspace_list)
+        # Foldered colorspace picker (mirrors the native Read-node menu).
+        # Each OCIO value carries a path in its second tab field
+        # (e.g. 'Colorspaces/Input/Sony/S-Log3 S-Gamut3'); we build a tree
+        # from it so colorspaces are grouped by Display / ACES /
+        # Input/<vendor> / Utility, with the OCIO roles under 'Roles'.
+        self.colorspace_tree = QtWidgets.QTreeWidget()
+        self.colorspace_tree.setColumnCount(1)
+        self.colorspace_tree.setHeaderHidden(True)
+        self.colorspace_tree.setMinimumHeight(200)
+        keep_item = QtWidgets.QTreeWidgetItem(["-- keep value --"])
+        keep_item.setData(0, QtCore.Qt.UserRole, 'keep')
+        self.colorspace_tree.addTopLevelItem(keep_item)
+        nested = _nested_colorspace_folders(_colorspace_folder_tree(labels, raws))
+        for top in sorted(nested, key=lambda k: (k != 'Roles', k)):
+            self.colorspace_tree.addTopLevelItem(self._build_folder_item(top, nested[top]))
+        self.colorspace_tree.expandAll()
+        self.colorspace_tree.setCurrentItem(keep_item)
 
         self.chk_premult = QtWidgets.QCheckBox("Premultiplied")
         self.chk_raw = QtWidgets.QCheckBox("Raw Data")
@@ -380,7 +462,7 @@ class BatchReadNodesDialog(QtWidgets.QDialog):
 
         self.chk_raw.stateChanged.connect(self._on_raw_toggled)
 
-        input_tf_layout.addWidget(self.colorspace_combo, stretch=2)
+        input_tf_layout.addWidget(self.colorspace_tree, stretch=2)
         input_tf_layout.addWidget(self.chk_premult)
         input_tf_layout.addWidget(self.chk_raw)
         input_tf_layout.addWidget(self.chk_auto_alpha)
@@ -417,11 +499,39 @@ class BatchReadNodesDialog(QtWidgets.QDialog):
 
         main_layout.addLayout(footer_layout)
 
+    def _build_folder_item(self, name, children):
+        """
+        Recursively build a QTreeWidgetItem folder from a
+        _nested_colorspace_folders() sub-dict. Sibling keys become child
+        folder items; the '__leaves__' list becomes selectable leaf items.
+        """
+        item = QtWidgets.QTreeWidgetItem([name])
+        item.setData(0, QtCore.Qt.UserRole, 'folder')
+        subs = {k: v for k, v in children.items() if k != '__leaves__'}
+        for sub in sorted(subs):
+            item.addChild(self._build_folder_item(sub, subs[sub]))
+        for lab in sorted(children.get('__leaves__', [])):
+            leaf = QtWidgets.QTreeWidgetItem([lab])
+            leaf.setData(0, QtCore.Qt.UserRole, 'leaf')
+            item.addChild(leaf)
+        return item
+
+    def _current_colorspace_label(self):
+        """
+        Return the colorspace label the user selected in the tree, or the
+        '-- keep value --' sentinel when the keep item (or nothing) is
+        selected. Only a leaf selection counts as a real choice.
+        """
+        it = self.colorspace_tree.currentItem()
+        if it is not None and it.data(0, QtCore.Qt.UserRole) == 'leaf':
+            return it.text(0)
+        return "-- keep value --"
+
     def _on_raw_toggled(self, state):
         if state == QtCore.Qt.Checked:
-            self.colorspace_combo.setEnabled(False)
+            self.colorspace_tree.setEnabled(False)
         else:
-            self.colorspace_combo.setEnabled(True)
+            self.colorspace_tree.setEnabled(True)
 
     def _on_frame_mode_changed(self, mode):
         if mode == "expression":
@@ -650,7 +760,7 @@ class BatchReadNodesDialog(QtWidgets.QDialog):
         frame_val_str = self.frame_value_input.text().strip()
 
         missing_val = self.missing_combo.currentText()
-        chosen_label = self.colorspace_combo.currentText()
+        chosen_label = self._current_colorspace_label()
 
         for node in self.selected_reads:
             node_name = node.name()

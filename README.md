@@ -12,7 +12,8 @@ Select all the Read nodes you want to change and hit **`Alt+R`**.
 
 The dialog mirrors Nuke's native *Read* node layout and lets you batch-apply:
 
-- **Input Transform** — colorspace, `Premultiplied`, `Raw Data`, `Auto Alpha`
+- **Input Transform** — colorspace (shown as a foldered tree, just like the
+  native Read node's menu), `Premultiplied`, `Raw Data`, `Auto Alpha`
 - **Format** and **Proxy Format**
 - **Frame range** — first/last, `hold` / `loop` / `bounce` / `black` before/after,
   plus `expression` / `start at` / `offset` frame modes
@@ -41,7 +42,10 @@ without opening each Read node individually.
 > **Colorspaces (OCIO / ACES):** in OCIO-managed sessions the script resolves
 > the chosen colorspace against each node's own live option list — internal
 > keys, display labels, and OCIO aliases all work — and writes back the
-> canonical key, so Nuke's menu is never polluted.
+> canonical key, so Nuke's menu is never polluted. The picker itself is a
+> foldered tree (Roles, Display, ACES, Input per vendor, Utility, …) built
+> from the path stored in each OCIO entry, so it's laid out the same way as
+> the native Read node's colorspace menu.
 
 ## Installation
 
@@ -90,6 +94,11 @@ console when the changes are applied.
 
 ## Notes & TODO
 
+- **v1.06** — foldered colorspace picker. The flat colorspace list in the
+  Input Transform section is now a tree laid out like the native Read node's
+  colorspace menu: OCIO entries are grouped by the path Nuke stores with each
+  value (Display, ACES, Input per camera vendor, Utility), with the OCIO roles
+  (scene linear, data, …) under a `Roles` folder.
 - **v1.05** — OCIO colorspace fix. `setValue()` now writes back the canonical
   first field (key) of an OCIO entry instead of the full raw tab-separated
   string, which previously made Nuke append unknown values to the menu and
