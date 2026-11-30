@@ -35,12 +35,13 @@ without opening each Read node individually.
 
 - **Foundry Nuke 14+** (uses PySide6). The Qt import block also falls back to
   PySide2, so it should work back to **Nuke 11–13**.
-- Tested on **Windows**.
+- Tested on **Windows**, Nuke **17.1v2** (headless and GUI), including a real
+  OCIO / ACES 2.0 (`fn-nuke_studio`) project.
 
-> ⚠️ **Version note (please confirm):** the code targets Nuke 11–13 (PySide2) and
-> 14+ (PySide6), while the Nukepedia page currently lists **Nuke 16.0+ / Windows**.
-> This is v1.01 and still needs further testing — update this line once you've
-> confirmed the supported Nuke range.
+> **Colorspaces (OCIO / ACES):** in OCIO-managed sessions the script resolves
+> the chosen colorspace against each node's own live option list — internal
+> keys, display labels, and OCIO aliases all work — and writes back the
+> canonical key, so Nuke's menu is never polluted.
 
 ## Installation
 
@@ -89,8 +90,14 @@ console when the changes are applied.
 
 ## Notes & TODO
 
+- **v1.05** — OCIO colorspace fix. `setValue()` now writes back the canonical
+  first field (key) of an OCIO entry instead of the full raw tab-separated
+  string, which previously made Nuke append unknown values to the menu and
+  warn. Verified headless against a real ACES 2.0 (`fn-nuke_studio`) project in
+  Nuke 17.1v2; the colorspace resolver unit tests were updated to lock in this
+  behavior.
 - **v1.01** — initial public release.
-- Confirmed Nuke version range and cross-platform (macOS) testing still pending.
+- Cross-platform (macOS) testing still pending.
 - Built and refined with the help of Google and a lot of testing.
 
 ## Credits
