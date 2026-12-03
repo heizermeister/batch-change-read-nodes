@@ -60,6 +60,7 @@ without opening each Read node individually.
 
    ```python
    import nuke
+   nuke.pluginAddPath('./scripts')
    import batch_change_read_nodes
 
    # Create a custom menu bar entry
